@@ -1,0 +1,59 @@
+name: Fork Linux stealth build
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Branch or tag to build
+        type: string
+        required: true
+        default: fix/v030-fetch-xhr-headers
+
+permissions:
+  contents: read
+
+jobs:
+  linux-stealth:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "4"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Install stealth build dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang libclang-dev llvm-dev bubblewrap
+
+      - name: Build Linux render stealth release binary
+        run: cargo build --profile release-dist --target x86_64-unknown-linux-gnu -p obscura-cli --bins --features render,stealth
+
+      - name: Stage and smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/stealth
+          cp target/x86_64-unknown-linux-gnu/release-dist/obscura target/x86_64-unknown-linux-gnu/release-dist/obscura-worker dist/stealth/
+          ./dist/stealth/obscura fetch "data:text/html,<title>ok</title>" --eval "1+1"
+          tar czf obscura-x86_64-linux-stealth.tar.gz -C dist/stealth obscura obscura-worker
+          sha256sum obscura-x86_64-linux-stealth.tar.gz > SHA256SUMS
+
+      - name: Upload Linux stealth archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: obscura-linux-stealth-waf-fix
+          path: |
+            obscura-x86_64-linux-stealth.tar.gz
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 5
